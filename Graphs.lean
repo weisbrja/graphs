@@ -9,14 +9,19 @@ structure Edge (n : Nat) where
 
   isOrdered : smaller < larger
 
-def makeEdge {n} (u : Vertex n) (v : Vertex n) (distinct : ¬u = v) : Edge n :=
+def makeEdge {n} (u : Vertex n) (v : Vertex n) (distinct : u ≠ v) : Edge n :=
   match Nat.decLt u v with
   | isTrue uLTv => { smaller := u, larger := v, isOrdered := uLTv }
   | isFalse uGEv => { smaller := v, larger := u, isOrdered := by grind  }
 
-theorem makeEdge_symm : (u v : Vertex n) -> {distinct1 : ¬u = v} -> {distinct2 : ¬v = u} -> makeEdge u v distinct1 = makeEdge v u distinct2 := by
-  intros u v distinct1 distinct2
-  sorry
+theorem makeEdge_symm (u v : Vertex n) : (distinct : u ≠ v) -> makeEdge u v distinct = makeEdge v u (show v ≠ u by grind) := by
+  intro
+  unfold makeEdge
+  cases Nat.decLt u v with
+  | isTrue uLTv =>
+    rw [show Nat.decLt v u = isFalse (by grind) by grind]
+  | isFalse _ =>
+    rw [show Nat.decLt v u = isTrue (by grind) by grind]
 
 structure Graph (n : Nat) where
   edges : Edge n -> Bool
@@ -26,18 +31,17 @@ def empty (n : Nat) : Graph n := { edges := λ_ => false }
 def complete (n : Nat) : Graph n := { edges := λ_ => true }
 
 structure HasEdgeBetween (graph : Graph n) (u v : Vertex n) : Prop where
-  distinct : ¬u = v
+  distinct : u ≠ v
   hasEdge : graph.edges (makeEdge u v distinct) = true
 
 theorem edge_symm : HasEdgeBetween graph u v -> HasEdgeBetween graph v u := by
-  intros otherDirection
-  apply HasEdgeBetween.mk
+  intro uvEdge
+  constructor
   case distinct =>
-    suffices h : ¬(u = v) by lia
-    apply otherDirection.distinct
+    simp [eq_comm, uvEdge.distinct]
   case hasEdge =>
-
-    sorry
+    rw [makeEdge_symm]
+    exact uvEdge.hasEdge
 
 inductive ValidWalk (graph : Graph n) : List (Vertex n) -> Prop where
   | OneVertexValid : (vertices = [v]) -> ValidWalk graph vertices
@@ -51,7 +55,7 @@ structure Walk (graph : Graph n) where
   vertices : List (Vertex n)
   isValidWalk : ValidWalk graph vertices
 
-theorem walk_nonempty : (walk : Walk graph) -> ¬(walk.vertices = []) := by
+theorem walk_nonempty : (walk : Walk graph) -> walk.vertices ≠ [] := by
   intros walk
   cases walk.isValidWalk with
   | OneVertexValid isOne =>
@@ -84,7 +88,6 @@ def length (path : Path graph) : Nat := path.walk.vertices.length
 structure LongestPath (graph : Graph n) where
   path : Path graph
   isLongest : (otherPath : Path graph) -> length path >= length otherPath
-
 
 theorem longest_paths_shared_vertex
    : {graph : Graph n}

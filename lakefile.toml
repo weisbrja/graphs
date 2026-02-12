@@ -1,0 +1,6 @@
+name = "graphs"
+version = "0.1.0"
+defaultTargets = ["Graphs"]
+
+[[lean_lib]]
+name = "Graphs"
