@@ -68,81 +68,136 @@ def Path.Contains {graph : Graph n} (p : Path graph) (v : Vertex n) : Prop :=
 
 instance {graph : Graph n} : Membership (Vertex n) (Path graph) := ⟨Path.Contains⟩
 
-structure PathBetween (graph : Graph n) (u v : Vertex n) extends path : Path graph where
-  endpoint1 : path.walk.startPoint = u
-  endpoint2 : path.walk.endPoint = v
+structure IsPathBetween {graph : Graph n} (path : Path graph) (u v : Vertex n) : Prop where
+  endpoint1 : path.walk.startPoint = u ∨ path.walk.endPoint = u
+  endpoint2 : path.walk.startPoint = v ∨ path.walk.endPoint = v
 
-def IsConnected (graph : Graph n) : Prop :=
+structure PathBetween (graph : Graph n) (u v : Vertex n) extends path : Path graph where
+  between : IsPathBetween path u v
+
+theorem path_between_symm (graph : Graph n) (path : Path graph) :
+    Symmetric (IsPathBetween path) := by
+  intro u v betweenuv
+  exact { endpoint1 := betweenuv.endpoint2, endpoint2 := betweenuv.endpoint1 }
+
+instance {graph : Graph n} : CoeOut (PathBetween graph u v) (Path graph) :=
+  ⟨PathBetween.path⟩
+
+def Graph.IsConnected (graph : Graph n) : Prop :=
   ∀(u v : Vertex n), Nonempty (PathBetween graph u v)
 
 structure LongestPath (graph : Graph n) extends path : Path graph where
   isLongest : (other : Path graph) -> path.length >= other.length
 
-structure Subpath (parent : Path graph) extends subpath : Path graph where
+instance {graph : Graph n} : CoeOut (LongestPath graph) (Path graph) :=
+  ⟨LongestPath.path⟩
+
+structure Subpath {graph : Graph n} (parent : Path graph) extends subpath : Path graph where
   isSubpath : List.IsInfix subpath.walk.vertices parent.walk.vertices
 
-def makeSubpath {graph : Graph n} :
+instance {graph : Graph n} {path : Path graph} : CoeOut (Subpath path) (Path graph) :=
+  ⟨Subpath.subpath⟩
+
+set_option maxHeartbeats 400000 in
+-- needed for grind to finish
+def makeSubpathBetween {graph : Graph n} :
     (path : Path graph)
     -> (u v : Vertex n)
-    -> (u ∈ path)
-    -> (v ∈ path)
-    -> Subpath path := by
+    -> u ∈ path
+    -> v ∈ path
+    -> { subpath : Subpath path // IsPathBetween (subpath : Path graph) u v } := by
   intro path u v hu hv
   let vs := path.walk.vertices
 
-  let finIdxOf (x : Vertex n) (hx : x ∈ path) : Fin vs.length := by
+  -- find u and v in path
+  let finIdxOf (x : Vertex n) (hx : x ∈ path) : { i : Fin vs.length // vs[i] = x } := by
     let opti := vs.finIdxOf? x
     have hnotNone : opti ≠ none := by
       unfold opti
       intro hnone
-      have : x ∉ vs := List.finIdxOf?_eq_none_iff.1 hnone
-      exact this hx
+      exact List.finIdxOf?_eq_none_iff.mp hnone hx
     cases h : opti with
-    | none => exact False.elim (hnotNone h)
-    | some i => exact Option.get opti (Option.isSome_of_eq_some h)
+    | none =>
+      apply False.elim
+      exact hnotNone h
+    | some i =>
+      constructor
+      -- maybe even return everything?
+      exact List.finIdxOf?_eq_some_iff.mp h |>.left
+  let ⟨i, hi⟩ := finIdxOf u hu
+  let ⟨j, hj⟩ := finIdxOf v hv
 
-  let i := finIdxOf u hu
-  let j := finIdxOf v hv
+  -- slice path between u and v
   let lower := Nat.min i j
-  let higher := Nat.max i j
-
-  have hle : lower ≤ higher := by grind
-
-  let vertexCount := higher - lower + 1
-  have hvertexCountPos : vertexCount > 0 := by grind
+  let upper := Nat.max i j
+  let vertexCount := upper - lower + 1
   let vertices := vs.drop lower |>.take vertexCount
-  have hisInfix : vertices.IsInfix vs := by
+
+  -- prove slice is subpath
+  have isSubpath : vertices.IsInfix vs := by
     unfold List.IsInfix
     use vs.take lower, vs.drop (lower + vertexCount)
     unfold vertices
     simp
+  have isNonempty : vertices ≠ [] := by grind
+  have hasAdjacentVertices : List.IsChain (HasEdgeBetween graph) vertices :=
+    path.walk.hasAdjacentVertices.infix isSubpath
+  have isNonRepeating : List.Nodup vertices :=
+    List.Nodup.sublist isSubpath.sublist path.isNonRepeating
 
-  -- TODO: continue here
-  sorry
-  /- have hvertexLenEqCount : vertices.length = vertexCount := by -/
-  /-   simp [List.length_take] -/
-  /- have hisNonempty : vertices ≠ [] := by -/
-  /--/
-  /--/
-  /--/
-  /- let walk : Walk graph := { vertices,  } -/
-  /- let subpath : Subpath path := { walk, } -/
-  /- sorry -/
+  -- construct subpath between u and v
+  let walk : Walk graph := { vertices, isNonempty, hasAdjacentVertices }
+  let subpath : Subpath path := { walk, isSubpath, isNonRepeating }
+  constructor
+  case val => exact subpath
+
+  -- prove that constructed subpath is path between u and v
+  case property =>
+      cases Nat.decLt i j with
+      | isTrue iLtj =>
+        have uhead : vertices.head isNonempty = u := by
+          grind only [= min_def, = Fin.getElem_fin, = List.head_eq_getElem, = List.getElem_take,
+            = List.getElem_drop]
+        have vlast : vertices.getLast isNonempty = v := by
+          grind only [= min_def, = max_def, = Fin.getElem_fin, = Lean.Grind.toInt_fin,
+            = List.take_add, = List.getLast_eq_getElem, = List.length_take, = List.getElem_take,
+            = List.getLast_append, = List.length_append, = List.getElem_append,
+            = List.length_drop, = List.getElem_drop, → List.nil_of_isEmpty]
+        constructor
+        · left
+          unfold Walk.startPoint
+          exact uhead
+        · right
+          unfold Walk.endPoint
+          exact vlast
+      | isFalse iGej =>
+        simp at iGej
+        have vhead : vertices.head isNonempty = v := by
+          grind only [= min_def, = Fin.getElem_fin, = List.head_eq_getElem, = List.getElem_take,
+          = List.getElem_drop]
+        have ulast : vertices.getLast isNonempty = u := by grind
+        constructor
+        · right
+          unfold Walk.endPoint
+          exact ulast
+        · left
+          unfold Walk.startPoint
+          exact vhead
 
 -- TODO: prove that there exists a subpath from endVertex or from startVertex to x with at least half the path length
 /- lemma distToVertexGeqHalfLength : (path : Path graph) -> ∀v ∈ path.walk.vertices,  -/
 
-theorem longest_paths_shared_vertex :
-  (graph : Graph n)
-  -> IsConnected graph
-  -> (longestPath1 longestPath2 : LongestPath graph)
-  -> ∃v ∈ longestPath1 ∧ v ∈ longestPath2
-  := by
-    intro graph hConn p1 p2
-    by_contra hNoOverlap
-    let v1 := p1.path.walk.endVertex
-    let v2 := p2.path.walk.startVertex
-    obtain ⟨p⟩ := hConn v1 v2
+/- theorem longest_paths_shared_vertex : -/
+/-   (graph : Graph n) -/
+/-   -> graph.IsConnected -/
+/-   -> (longestPath1 longestPath2 : LongestPath graph) -/
+/-   -> ∃v ∈ (longestPath1 : Path graph), v ∈ (longestPath2 : Path graph) -/
+/-   := by -/
+/-     intro graph hConn p1 p2 -/
+/-     by_contra hNoOverlap -/
+/-     let v1 := p1.path.walk.startPoint -/
+/-     let v2 := p2.path.walk.endPoint -/
+/-     obtain ⟨p⟩ := hConn v1 v2 -/
     -- x last vertex in p from p1
 
     /- let pfromx := p.path.walk.vertices.reverse.dropWhile (· ∉ p1.path.walk.vertices) |>.reverse -/
