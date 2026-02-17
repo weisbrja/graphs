@@ -2,8 +2,6 @@ import Std.Data.HashSet
 import Mathlib
 import Lean.LibrarySuggestions.Default
 
-#eval SimpleGraph
-
 namespace Graphs
 
 abbrev Vertex := Fin
@@ -93,14 +91,24 @@ lemma path_contains_if_ends_in : (path : Path graph) -> (hendsIn : path.EndsIn v
   · have : path.walk.endPoint ∈ path := path_contains_end_point path
     rwa [hendPoint] at this
 
-def Path.IsPathBetween {graph : Graph n} (path : Path graph) (u v : Vertex n) : Prop :=
+def Path.IsBetween {graph : Graph n} (path : Path graph) (u v : Vertex n) : Prop :=
     (path.walk.startPoint = u ∧ path.walk.endPoint = v)
   ∨ (path.walk.startPoint = v ∧ path.walk.endPoint = u)
 
--- TODO: this is wrong, i think i need hdiff: endPoint ≠ startPoint instead
-lemma is_path_between_iff_ends_in_both_endpoints
+theorem path_between_symm (graph : Graph n) (path : Path graph) :
+    Symmetric (path.IsBetween) := by
+  intro u v betweenuv
+  cases betweenuv with
+  | inl huv =>
+    right
+    assumption
+  | inr hvu =>
+    left
+    assumption
+
+lemma path_is_between_iff_ends_in_both_endpoints
   {graph : Graph n} (path : Path graph) (u v : Vertex n) (hdiff : u ≠ v) :
-    path.IsPathBetween u v ↔ path.EndsIn u ∧ path.EndsIn v := by
+    path.IsBetween u v ↔ path.EndsIn u ∧ path.EndsIn v := by
   constructor
   · intro h
     cases h with
@@ -118,28 +126,27 @@ lemma is_path_between_iff_ends_in_both_endpoints
         exact hvu.left
   · intro ⟨hu, hv⟩
     unfold Path.EndsIn at hu hv
-    constructor
-    sorry
-
-structure PathBetween (graph : Graph n) (u v : Vertex n) extends path : Path graph where
-  between : path.IsPathBetween u v
-
-theorem path_between_symm (graph : Graph n) (path : Path graph) :
-    Symmetric (path.IsPathBetween) := by
-  intro u v betweenuv
-  cases betweenuv with
-  | inl huv =>
-    right
-    assumption
-  | inr hvu =>
-    left
-    assumption
-
-instance {graph : Graph n} : CoeOut (PathBetween graph u v) (Path graph) :=
-  ⟨PathBetween.path⟩
+    cases hu with
+    | inl hus =>
+      constructor
+      split_ands
+      · exact hus
+      · have hnvs : path.walk.startPoint ≠ v := by
+          rw [hus]
+          exact hdiff
+        simpa [hnvs] using hv
+    | inr hue =>
+      apply path_between_symm
+      constructor
+      split_ands
+      · have hnve : path.walk.endPoint ≠ v := by
+          rw [hue]
+          exact hdiff
+        simpa [hnve] using hv
+      · exact hue
 
 def Graph.IsConnected (graph : Graph n) : Prop :=
-  ∀u v : Vertex n, Nonempty (PathBetween graph u v)
+  ∀u v : Vertex n, Nonempty { path : Path graph // path.IsBetween u v}
 
 structure LongestPath (graph : Graph n) extends path : Path graph where
   isLongest : (other : Path graph) -> path.length >= other.length
@@ -160,7 +167,7 @@ def Path.makeSubpathBetween {graph : Graph n} :
     -> (u v : Vertex n)
     -> u ∈ path
     -> v ∈ path
-    -> { subpath : Subpath path // subpath.IsPathBetween u v } := by
+    -> { subpath : Subpath path // subpath.IsBetween u v } := by
   intro path u v hu hv
   let vs := path.walk.vertices
   -- find u and v in path
@@ -242,16 +249,17 @@ lemma path_includes_subpath (path : Path graph) (subpath : Subpath path) :
   rw [← hinfix]
   simp [hv]
 
-theorem isChain_reverse_of_symm (hsymm : Symmetric R) :
-    ∀ l : List _, List.IsChain R l -> List.IsChain R l.reverse := by
-  intro l hchain
+theorem List.isChain_reverse_of_symm (hsymm : Symmetric R) (l : List _) :
+  List.IsChain R l -> List.IsChain R l.reverse := by
+  intro hchain
   induction l with
   | nil => simp
   | cons x xs ih =>
     cases xs with
     | nil => simp
     | cons y ys =>
-      simp
+      simp only [List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append,
+        List.isChain_append_cons_cons, List.IsChain.singleton, and_true]
       have : ys.reverse ++ [y] = (y :: ys).reverse := by simp
       rw [this]
       split_ands
@@ -267,7 +275,7 @@ def Walk.reverse {graph : Graph n} (walk : Walk graph) :
     case vertices => exact walk.vertices.reverse
     case isNonempty => simp [walk.isNonempty]
     case hasAdjacentVertices =>
-      apply isChain_reverse_of_symm edge_symm walk.vertices
+      apply List.isChain_reverse_of_symm edge_symm walk.vertices
       exact walk.hasAdjacentVertices
   case property =>
     simp
@@ -293,9 +301,11 @@ def Path.reverse {graph : Graph n} (path : Path graph) :
       · simp [hreversedWalk]
   case property => simp [hreversedWalk]
 
-def Path.orient (p : Path graph) (hp : p.IsPathBetween u v) :
+def Path.orient (p : Path graph) (hp : p.IsBetween u v) :
     { orientedPath : Path graph //
-      orientedPath.walk.startPoint = u ∧ orientedPath.walk.endPoint = v } := by
+      orientedPath.walk.startPoint = u ∧ orientedPath.walk.endPoint = v
+      ∧ (orientedPath.walk.vertices = p.walk.vertices
+        ∨ orientedPath.walk.vertices = p.walk.vertices.reverse) } := by
   by_cases hs : p.walk.startPoint = u
   · have he : p.walk.endPoint = v := by
       cases hp with
@@ -304,12 +314,12 @@ def Path.orient (p : Path graph) (hp : p.IsPathBetween u v) :
         have hueqv : u = v := hs.symm.trans hvu.left
         rw [hueqv] at hvu
         exact hvu.right
-    exact ⟨p, hs, he⟩
+    exact ⟨p, hs, he, by simp⟩
   · have hvu : p.walk.startPoint = v ∧ p.walk.endPoint = u := by
       cases hp with
       | inl huv => exact hs huv.left |>.elim
       | inr hvu => exact hvu
-    refine ⟨p.reverse, ?_, ?_⟩
+    refine ⟨p.reverse, ?_, ?_, ?_⟩
     · have := Walk.start_point_reverse p.walk
       simp only [Path.reverse]
       rw [this]
@@ -318,6 +328,8 @@ def Path.orient (p : Path graph) (hp : p.IsPathBetween u v) :
       simp only [Path.reverse]
       rw [this]
       exact hvu.left
+    · right
+      simp [Path.reverse, Walk.reverse]
 
 def OnlyCommon {graph : Graph n} (v : Vertex n) (p1 : Path graph) (p2 : Path graph) : Prop :=
   ∀ x ∈ p1, x ∈ p2 -> x = v
@@ -325,25 +337,107 @@ def OnlyCommon {graph : Graph n} (v : Vertex n) (p1 : Path graph) (p2 : Path gra
 -- TODO: finish this
 def Path.append
   (p1 : Path graph) (p2 : Path graph)
-  (hp1 : p1.IsPathBetween u v) (hp2 : p2.IsPathBetween v w)
+  (hp1 : p1.IsBetween u v) (hp2 : p2.IsBetween v w)
   (hvOnlyCommon : OnlyCommon v p1 p2) :
-    { p : Path graph // p.IsPathBetween u w ∧ p.length = p1.length + p2.length } := by
-  sorry
-  /- let p : Path graph := by -/
-  /-   constructor -/
-  /-   case walk => -/
-  /-     constructor -/
-  /-     case vertices => exact p1.walk.vertices ++ p2.walk.vertices.tail -/
-  /-     case isNonempty => simp [p1.walk.isNonempty] -/
-  /-     case hasAdjacentVertices => -/
-  /-       rw [List.isChain_append] -/
-  /-       split_ands -/
-  /-       · exact p1.walk.hasAdjacentVertices -/
-  /-       · exact p2.walk.hasAdjacentVertices.tail -/
-  /-       · -/
-  /-         simp [List.getLast?_eq_some_getLast, p1.walk.isNonempty] at hx -/
-
-
+    { p : Path graph // p.IsBetween u w } := by
+    /- { p : Path graph // p.IsBetween u w ∧ p.length = p1.length + p2.length - 1 } := by -/
+  have ⟨op1, hp1s, hp1e, hvs1⟩ := p1.orient hp1
+  have ⟨op2, hp2s, hp2e, hvs2⟩ := p2.orient hp2
+  have hse : op1.walk.endPoint = op2.walk.startPoint := by rw [hp1e, hp2s]
+  constructor
+  case val =>
+    constructor
+    case walk =>
+      constructor
+      case vertices => exact op1.walk.vertices ++ op2.walk.vertices.tail
+      case isNonempty => simp [op1.walk.isNonempty]
+      case hasAdjacentVertices =>
+        rw [List.isChain_append]
+        split_ands
+        · exact op1.walk.hasAdjacentVertices
+        · exact op2.walk.hasAdjacentVertices.tail
+        · intro x hx y hy
+          simp only [ne_eq, op1.walk.isNonempty, not_false_eq_true, List.getLast?_eq_some_getLast,
+            Option.mem_def, Option.some.injEq] at hx
+          cases hth : op2.walk.vertices.tail.head? with
+          -- if p2 is singleton, then we're finished
+          | none => simp [hth] at hy
+          -- otherwise, there is an edge between p2's start point and the next vertex
+          | some y' =>
+            simp only [hth, Option.mem_def, Option.some.injEq] at hy
+            rw [hy] at hth
+            simp only [List.head?_tail] at hth
+            rw [List.getElem?_eq_getElem (by grind), Option.some.injEq] at hth
+            change op1.walk.endPoint = x at hx
+            rw [hse] at hx
+            unfold Walk.startPoint at hx
+            rw [List.head_eq_getElem] at hx
+            have := op2.walk.hasAdjacentVertices.getElem 0 (by grind)
+            rwa [hth, hx] at this
+    case isNonRepeating =>
+      simp only
+      rw [List.nodup_append]
+      split_ands
+      · exact op1.isNonRepeating
+      · exact op2.isNonRepeating.tail
+      · intro a hoa1 b hob hab
+        unfold OnlyCommon at hvOnlyCommon
+        change a ∈ op1 at hoa1
+        have hob1 : b ∈ op1 := by
+          rwa [hab] at hoa1
+        have hob2 : b ∈ op2 := by
+          exact List.mem_of_mem_tail hob
+        -- TODO: figure out how to avoid code duplication here
+        have hb1 : b ∈ p1 := by
+          cases hvs1 with
+          | inl hvseq =>
+            simp only [Membership.mem, Contains] at hob1
+            rw [hvseq] at hob1
+            exact hob1
+          | inr hvsreveq =>
+            simp only [Membership.mem, Path.Contains] at hob1
+            rw [hvsreveq] at hob1
+            change b ∈ p1.walk.vertices.reverse at hob1
+            rw [List.mem_reverse] at hob1
+            exact hob1
+        have hb2 : b ∈ p2 := by
+          cases hvs2 with
+          | inl hvseq =>
+            simp only [Membership.mem, Path.Contains] at hob2
+            rw [hvseq] at hob2
+            exact hob2
+          | inr hvsreveq =>
+            simp only [Membership.mem, Path.Contains] at hob2
+            rw [hvsreveq] at hob2
+            change b ∈ p2.walk.vertices.reverse at hob2
+            rw [List.mem_reverse] at hob2
+            exact hob2
+        specialize hvOnlyCommon b
+        have hbv : b = v := hvOnlyCommon hb1 hb2
+        rw [← hp2s] at hbv
+        have hbhead : op2.walk.vertices.head (by grind) = b := by
+          unfold Walk.startPoint at hbv
+          exact hbv.symm
+        have : (b :: op2.walk.vertices.tail).Nodup := by
+          rw [← hbhead]
+          simp only [List.cons_head_tail]
+          exact op2.isNonRepeating
+        rw [List.nodup_cons] at this
+        have := this.left
+        contradiction
+  case property =>
+    unfold IsBetween
+    left
+    simp
+    split_ands
+    · unfold Walk.startPoint
+      simpa [op1.walk.isNonempty, hp1s]
+    · unfold Walk.endPoint
+      simp
+      sorry
+      -- TODO: why can't i just cases on the vertices directly?
+      /- cases op2.walk.vertices with -/
+      /- | nil => -/
 
 
 -- TODO: prove that there exists a subpath from endVertex or from startVertex to x with at least half the path length
@@ -363,25 +457,22 @@ theorem dist_to_start_or_end_geq_half_length :
     hv (path_contains_start_point path)
   sorry
 
-/- theorem longest_paths_shared_vertex : -/
-/-   (graph : Graph n) -/
-/-   -> graph.IsConnected -/
-/-   -> (longestPath1 longestPath2 : LongestPath graph) -/
-/-   -> ∃v ∈ (longestPath1 : Path graph), v ∈ (longestPath2 : Path graph) -/
-/-   := by -/
-/-     intro graph hConn p1 p2 -/
-/-     by_contra hNoOverlap -/
-/-     let v1 := p1.path.walk.startPoint -/
-/-     let v2 := p2.path.walk.endPoint -/
-/-     obtain ⟨p⟩ := hConn v1 v2 -/
+theorem longest_paths_shared_vertex :
+  (graph : Graph n)
+  -> graph.IsConnected
+  -> (longestPath1 longestPath2 : LongestPath graph)
+  -> ∃v ∈ (longestPath1 : Path graph), v ∈ (longestPath2 : Path graph)
+  := by
+    intro graph hConn p1 p2
+    by_contra hNoOverlap
+    let v1 := p1.path.walk.startPoint
+    let v2 := p2.path.walk.endPoint
+    obtain ⟨p⟩ := hConn v1 v2
+    sorry
     -- x last vertex in p from p1
 
     /- let pfromx := p.path.walk.vertices.reverse.dropWhile (· ∉ p1.path.walk.vertices) |>.reverse -/
-    /- have : pfromx. -/
 
     -- y first vertex after x in p from p2
-
-def p1 := [1, 2, 3, 4, 5]
-#eval [5, 4, 3, 6, 7, 9, 10, 11, 12].reverse.dropWhile (· ∉ p1) |>.reverse
 
 end Graphs
