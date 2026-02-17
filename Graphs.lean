@@ -334,13 +334,37 @@ def Path.orient (p : Path graph) (hp : p.IsBetween u v) :
 def OnlyCommon {graph : Graph n} (v : Vertex n) (p1 : Path graph) (p2 : Path graph) : Prop :=
   ∀ x ∈ p1, x ∈ p2 -> x = v
 
--- TODO: finish this
+theorem path_singleton_iff_start_eq_end_point
+  {graph : Graph n} (path : Path graph) :
+    path.IsBetween v v ↔ path.walk.vertices = [v] := by
+      constructor
+      · intro hbetween
+        simp only [Path.IsBetween, or_self, Walk.startPoint, Walk.endPoint] at hbetween
+        -- due to Nodup, vertices = [u]
+        cases h : path.walk.vertices with
+        | nil =>
+          have := path.walk.isNonempty
+          contradiction
+        | cons x tl =>
+          have hv : x = v := by grind only [List.head_cons]
+          rw [hv] at h ⊢
+          cases tl with
+          | nil => simp
+          | cons y tl =>
+            have hnodup : (v :: y :: tl).Nodup := by
+              simpa [h] using path.isNonRepeating
+            have hv_not_in : v ∉ y :: tl := List.Nodup.notMem hnodup
+            have : v ∈ y :: tl := by grind
+            contradiction
+      · intro hsingleton
+        constructor
+        simp [Walk.endPoint, Walk.startPoint, hsingleton]
+
 def Path.append
   (p1 : Path graph) (p2 : Path graph)
   (hp1 : p1.IsBetween u v) (hp2 : p2.IsBetween v w)
   (hvOnlyCommon : OnlyCommon v p1 p2) :
-    { p : Path graph // p.IsBetween u w } := by
-    /- { p : Path graph // p.IsBetween u w ∧ p.length = p1.length + p2.length - 1 } := by -/
+    { p : Path graph // p.IsBetween u w ∧ p.length = p1.length + p2.length - 1 } := by
   have ⟨op1, hp1s, hp1e, hvs1⟩ := p1.orient hp1
   have ⟨op2, hp2s, hp2e, hvs2⟩ := p2.orient hp2
   have hse : op1.walk.endPoint = op2.walk.startPoint := by rw [hp1e, hp2s]
@@ -426,19 +450,48 @@ def Path.append
         have := this.left
         contradiction
   case property =>
-    unfold IsBetween
-    left
-    simp
     split_ands
-    · unfold Walk.startPoint
-      simpa [op1.walk.isNonempty, hp1s]
-    · unfold Walk.endPoint
-      simp
-      sorry
-      -- TODO: why can't i just cases on the vertices directly?
-      /- cases op2.walk.vertices with -/
-      /- | nil => -/
-
+    · unfold IsBetween
+      left
+      simp only
+      split_ands
+      · unfold Walk.startPoint
+        simpa [op1.walk.isNonempty, hp1s]
+      · unfold Walk.endPoint
+        simp only
+        change (op1.walk.vertices ++ op2.walk.vertices.tail).getLast
+          (by simp [op1.walk.isNonempty]) = w
+        cases h : op2.walk.vertices with
+        | nil =>
+          have := op2.walk.isNonempty
+          contradiction
+        | cons x xs =>
+          cases htl : xs with
+          | nil =>
+            have hop2x : op2.walk.vertices = [x] := by rwa [htl] at h
+            have hxv : x = v := by
+              change [x].head (by simp) = v
+              simp_rw [← hop2x]
+              exact hp2s
+            have hxw : x = w := by
+              change [x].getLast (by simp) = w
+              simp_rw [← hop2x]
+              exact hp2e
+            have hwv : w = v := hxw.symm.trans hxv
+            simp only [List.tail_cons, List.append_nil]
+            rw [hwv]
+            exact hp1e
+          | cons y ys =>
+            simp only [List.tail_cons, ne_eq, reduceCtorEq, not_false_eq_true,
+              List.getLast_append_of_ne_nil]
+            simp_rw [← htl]
+            have : xs.getLast (by simp [htl]) = (x :: xs).getLast (by simp) := by grind
+            simp_rw [this]
+            simp_rw [← h]
+            exact hp2e
+    · unfold Path.length
+      have : p2.walk.vertices.length > 0 := List.length_pos_of_ne_nil p2.walk.isNonempty
+      grind
 
 -- TODO: prove that there exists a subpath from endVertex or from startVertex to x with at least half the path length
 theorem dist_to_start_or_end_geq_half_length :
