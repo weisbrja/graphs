@@ -340,7 +340,7 @@ theorem path_singleton_iff_start_eq_end_point
       constructor
       · intro hbetween
         simp only [Path.IsBetween, or_self, Walk.startPoint, Walk.endPoint] at hbetween
-        -- due to Nodup, vertices = [u]
+        -- due to Nodup, vertices = [v]
         cases h : path.walk.vertices with
         | nil =>
           have := path.walk.isNonempty
